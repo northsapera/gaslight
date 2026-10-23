@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this method, please cite it as below."
+authors:
+  - family-names: "Grigoryev"
+    given-names: "Matvey Aleksandrovich"
+    orcid: "https://orcid.org/0009-0007-3364-6077"
+title: "Genome Assembler Light"
+version: 0.1.0
+date-released: 2026-10-23
+url: "https://github.com/northsapera/gaslight"

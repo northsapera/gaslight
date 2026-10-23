@@ -1,0 +1,5 @@
+smarteventbus @ git+https://github.com/northsapera/smarteventbus.git@918e5bc
+networkx
+pytest
+pyside6
+scipy
