@@ -105,6 +105,10 @@ class MainApp(QMainWindow):
             Qt.KeyboardModifier.ShiftModifier | Qt.Key.Key_S, self
         )
         self.spring_shortcut.activated.connect(self.on_spring_refresh_clicked)
+        self.spring_shortcut = QShortcut(
+            Qt.KeyboardModifier.ShiftModifier | Qt.Key.Key_K, self
+        )
+        self.spring_shortcut.activated.connect(self.on_kamada_refresh_clicked)
 
     def on_forward_clicked(self):
         """Обработчик нажатия на кнопку 'Вперед'"""
@@ -126,6 +130,17 @@ class MainApp(QMainWindow):
             raise RuntimeError()  # FIXME: Обработка ошибок
         bus.publish(
             Event(name="VISUAL_SIGNAL", meta=FlatDict(signal="REFRESH", shape="spring"))
+        )
+
+    def on_kamada_refresh_clicked(self):
+        """Обработчик нажатия на кнопку 'Распределить графом'"""
+        if self.text_output is None:
+            raise RuntimeError()  # FIXME: Обработка ошибок
+        bus.publish(
+            Event(
+                name="VISUAL_SIGNAL",
+                meta=FlatDict(signal="REFRESH", shape="kamada_kawai"),
+            )
         )
 
     def closeEvent(self, event):
