@@ -112,7 +112,7 @@ class NodeVisual(ObjectVisual):
 
 @dataclass(frozen=True)
 class EdgeVisual(ObjectVisual):
-    weight: int = 2
+    weight: int = 4
     arrow_mult: float = 4
     color: str = argb("#4B4B4B")
     easing_factor: float = 0.1
@@ -160,7 +160,7 @@ class MergedNodeVisual(NodeVisual):  # Используется через ра�
 
 @dataclass(frozen=True)
 class StandartEdgeVisual(EdgeVisual):  # Используется через распаковку
-    weight: int = 2
+    weight: int = 4
     arrow_mult: float = 4
     color: str = argb("#388561")
     easing_factor: float = 0.1
@@ -218,40 +218,40 @@ class SpringLayoutSettings(LayoutSettings):  # Используется чере
     iterations: int = 10  # Количество итераций симуляции
     threshold: float = 0.0001  # Порог сходимости
     weight: str | None = "weight"  # Название атрибута веса ребра
-    scale: float = 1.0  # Масштаб позиции (размер области)
+    scale: float = 500.0  # Масштаб позиции (размер области)
     seed: int | None = None  # Фиксация генератора случайных чисел
 
 
 @dataclass(frozen=True)
 class CircularLayoutSettings(LayoutSettings):  # Используется через распаковку
     center: tuple[float, float] = (0, 0)
-    scale: float = 1.0  # Масштаб размещения по кругу
+    scale: float = 500.0  # Масштаб размещения по кругу
 
 
 @dataclass(frozen=True)
 class KamadaKawaiLayoutSettings(LayoutSettings):  # Используется через распаковку
     center: tuple[float, float] = (0, 0)
     weight: str | None = "weight"  # Атрибут веса ребра
-    scale: float = 1.0  # Масштаб области
+    scale: float = 500.0  # Масштаб области
 
 
 @dataclass(frozen=True)
 class ShellLayoutSettings(LayoutSettings):  # Используется через распаковку
     center: tuple[float, float] = (0, 0)
-    scale: float = 1.0  # Масштаб области
+    scale: float = 500.0  # Масштаб области
 
 
 @dataclass(frozen=True)
 class SpectralLayoutSettings(LayoutSettings):  # Используется через распаковку
     center: tuple[float, float] = (0, 0)
     weight: str | None = "weight"  # Атрибут веса ребра
-    scale: float = 1.0  # Масштаб области
+    scale: float = 500.0  # Масштаб области
 
 
 @dataclass(frozen=True)
 class RandomLayoutSettings(LayoutSettings):  # Используется через распаковку
     center: tuple[float, float] = (0, 0)
-    scale: float = 1.0
+    scale: float = 500.0
     seed: int | None = None  # Фиксация случайных координат
 
 

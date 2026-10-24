@@ -54,11 +54,18 @@ def _print(message):
 class Orchestrator:
     def __init__(self, bus: EventBus):
         self.descript_map: dict[AssemblerResponseTypes, Callable] = {
-            "init": self._init_graph,
-            "trim": self._trim,
+            "init": lambda response: InitGraphCommand(
+                graph=response.graph,
+                shape="random",
+                message=f">>> Инициализация графа: осталось {response.extra.get('left')} нод",
+            ),
+            "trim": lambda response: TrimGraphCommand(
+                graph=response.graph,
+                message=f"> Чистка графа; тип: {response.extra['trim_type']}",
+            ),
             "merge": self._merge,
-            "final": self._final,
-            "actualize": self._actualize,
+            "final": lambda response: Final(graph=response.graph, shape="circle"),
+            "actualize": lambda response: None,
         }
 
         self.graph_snapshot = None
@@ -89,21 +96,6 @@ class Orchestrator:
                 },
             )
 
-    def _init_graph(self, response: AssemblerResponse) -> AbstractCommand:
-        command = InitGraphCommand(
-            graph=response.graph,
-            shape="random",
-            message=f">>> Инициализация графа: осталось {response.extra.get('left')} нод",
-        )
-        return command
-
-    def _trim(self, response: AssemblerResponse) -> AbstractCommand:
-        command = TrimGraphCommand(
-            graph=response.graph,
-            message=f"> Чистка графа; тип: {response.extra['trim_type']}",
-        )
-        return command
-
     def _merge(self, response: AssemblerResponse) -> AbstractCommand:
         contig_name = cast(str, response.extra["merge_name"])
         merges_nodes = cast(tuple[str], response.extra["nodes"])
@@ -119,16 +111,10 @@ class Orchestrator:
             edges={
                 contig_name: [(t[0], t[1], graph["edges"][t]) for t in merges_edges]
             },
+            message=f"> Слияние нод: {merges_nodes}",
         )
 
         return command
-
-    def _final(self, response: AssemblerResponse) -> AbstractCommand:
-        command = Final(graph=response.graph, shape="circle")
-        return command
-
-    def _actualize(self, response: AssemblerResponse):
-        pass
 
     def descript(self, response: AssemblerResponse):
 
@@ -136,9 +122,10 @@ class Orchestrator:
 
         command: AbstractCommand | None = self.descript_map[response.action](response)
 
-        if response.action == "init" and response.extra.get("left", -1) == 0:
+        if response.next_step_is_another_block:
             return Event(name="ABSTRACT_COMMAND", kwargs={"command": command}), Event(
-                name="_DREFRESH_", kwargs={"shape": "spring", "graph": response.graph}
+                name="_DREFRESH_",
+                kwargs={"shape": "kamada_kawai", "graph": response.graph},
             )
 
         if response.action == "final":

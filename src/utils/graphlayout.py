@@ -24,6 +24,14 @@ from src.core.graphsnapshot import *
 __all__ = ["layout_coords"]
 
 
+def _scale_coord(coords, scale, center):
+    new_coords = (
+        ((coords[0] - center[0]) * scale) + center[0],
+        ((coords[1] - center[1]) * scale) + center[1],
+    )
+    return new_coords
+
+
 def random_layout_with_scale(
     G: nx.DiGraph | nx.Graph, scale: float, center: tuple[float, float], *args, **kwargs
 ):
@@ -41,7 +49,10 @@ def random_layout_with_scale(
 layout_funcs = {
     "spring": nx.spring_layout,
     "circular": nx.circular_layout,
-    "kamada_kawai": nx.kamada_kawai_layout,
+    "kamada_kawai": lambda center, *args, **kwargs: {
+        node: _scale_coord(pos, 3.0, center)
+        for node, pos in nx.kamada_kawai_layout(*args, center=center, **kwargs).items()
+    },
     "shell": nx.shell_layout,
     "spectral": nx.spectral_layout,
     "random": random_layout_with_scale,

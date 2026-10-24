@@ -35,6 +35,7 @@ class AssemblerResponse:
     action: AssemblerResponseTypes
     graph: GraphSnapshot
     active_contig: dict[str, str]
+    next_step_is_another_block: bool = False
     extra: dict[str, Hashable] = field(default_factory=dict)
 
 
@@ -42,7 +43,7 @@ class GenomeAssemblyEngine:
     """
     Геномный сборщик, работающий по упрощенному алгоритму жадного оверлапа.
 
-    Инициализирует граф перекрытий (пошагово), при `clean = True` очищает граф от тупиков, пузырей и транзитивных ребер,
+    Инициализирует граф перекрытий (пошагово), при `clean = True` очищает граф от транзитивных ребер, тупиков и пузырей.
     сливает ноды (пошагово) для получения контигов.
 
     Работает пошагово. Возвращает свое состояние через итератор в виде `AssemblerResponse`.
@@ -152,7 +153,9 @@ class GenomeAssemblyEngine:
 
         return 0
 
-    def _remove_tips(self, graph: nx.DiGraph, max_tip_length: int, in_out_degrees: int):
+    def _remove_tips(
+        self, graph: nx.DiGraph, max_tip_length: int, in_out_degrees: int
+    ) -> bool:
         """Удаление тупиков. Ищет кандидатные тупики и трассирует путь до ближайшего разветвления / обрыва / превышения порога длины.
         Удаляет всю цепочку нодов, если ее длина (с учетом перекрытий) меньше порога. Продролжает чистить до момента,
         пока тупиков не останется.
@@ -164,6 +167,7 @@ class GenomeAssemblyEngine:
         """
 
         removed = True
+        was_active = False
 
         while removed:
             removed = False
@@ -255,9 +259,15 @@ class GenomeAssemblyEngine:
             if nodes_to_remove:
                 graph.remove_nodes_from(nodes_to_remove)
                 removed = True
+                was_active = True
 
-    def _remove_bubbles(self, graph: nx.DiGraph):
+        return was_active
+
+    def _remove_bubbles(self, graph: nx.DiGraph) -> bool:
         """Ищет и схлопывает простые пузыри (структура 'ромб': A -> B1 -> C и A -> B2 -> C)."""
+
+        was_active = False
+
         nodes_to_remove = set()
 
         for u in list(graph.nodes()):
@@ -293,9 +303,15 @@ class GenomeAssemblyEngine:
         # Удаляем проигравшие в пузырях узлы
         if nodes_to_remove:
             graph.remove_nodes_from(nodes_to_remove)
+            was_active = True
 
-    def _remove_transitive_edges(self, graph: nx.DiGraph):
+        return was_active
+
+    def _remove_transitive_edges(self, graph: nx.DiGraph) -> bool:
         """Ищет и схлопывает простые транзитивные ребра (структура с промежуточым узлом: A -> B -> C и A -> C)."""
+
+        was_active = False
+
         edges_to_remove = set()
 
         for u in list(graph.nodes()):
@@ -324,11 +340,14 @@ class GenomeAssemblyEngine:
 
         if edges_to_remove:
             graph.remove_edges_from(edges_to_remove)
+            was_active = True
+
+        return was_active
 
     def _get_active_contings(self):
         return {n: d["seq"] for n, d in self.graph.nodes(data=True)}
 
-    def initialize_graph_generator(self) -> Generator[GraphSnapshot]:
+    def initialize_graph_generator(self) -> Generator[AssemblerResponse]:
         """Генератор для поэтапного добавления нод и поиска ребер."""
 
         for i, read_i in enumerate(self.reads):
@@ -378,27 +397,39 @@ class GenomeAssemblyEngine:
                         status="standartedge",
                     )
 
+            # Проверяем, что это последний нод
+            added_reads = i + 1
+            next_step_is_another_block = False
+            if added_reads == self.reads_amount:
+                next_step_is_another_block = True
+
             # 3. Возвращаем текущее состояние графа на этом шаге
-            yield GraphSnapshot.from_nx(self.graph)
-
-    def run_assembly(self) -> Generator[AssemblerResponse]:
-        """
-        Основной метод-генератор. Возвращает снимок графа на каждом шаге слияния.
-        """
-
-        # Крутим пошаговую инициализацию:
-        for graph_snapshot in self.initialize_graph_generator():
             yield AssemblerResponse(
                 step=self.step_count(),
                 action="init",
-                graph=graph_snapshot,
+                graph=GraphSnapshot.from_nx(self.graph),
                 active_contig=self._get_active_contings(),
-                extra={"left": self.reads_amount - len(self.graph.nodes)},
+                next_step_is_another_block=next_step_is_another_block,
+                extra={"left": self.reads_amount - added_reads},
             )
 
-        if self.clean:
+    def trim_graph_generator(self) -> Generator[AssemblerResponse]:
+        """Очистка графа 'до победного'."""
+
+        trimming = True
+        while trimming:
+            # Убираем транзитивные ребра
+            transitives_was_removed = self._remove_transitive_edges(self.graph)
+            yield AssemblerResponse(
+                step=self.step_count(),
+                action="trim",
+                graph=GraphSnapshot.from_nx(self.graph),
+                active_contig=self._get_active_contings(),
+                extra={"trim_type": "trasitive_edges"},
+            )
+
             # Убираем тупики
-            self._remove_tips(
+            tips_was_removed = self._remove_tips(
                 self.graph,
                 max_tip_length=self.max_tip_length,
                 in_out_degrees=self.in_out_degrees,
@@ -411,25 +442,37 @@ class GenomeAssemblyEngine:
                 extra={"trim_type": "tips"},
             )
 
-            # Убираем пузыри
-            self._remove_bubbles(self.graph)
+            # Убираем пузыри и проверяем, конец ли это
+            bubbles_was_removed = self._remove_bubbles(self.graph)
+            next_step_is_another_block = False
+            if (
+                not transitives_was_removed
+                and not tips_was_removed
+                and not bubbles_was_removed
+            ):
+                trimming = False
+                next_step_is_another_block = True
+
             yield AssemblerResponse(
                 step=self.step_count(),
                 action="trim",
                 graph=GraphSnapshot.from_nx(self.graph),
                 active_contig=self._get_active_contings(),
+                next_step_is_another_block=next_step_is_another_block,
                 extra={"trim_type": "bubbles"},
             )
 
-            # Убираем транзитивные ребра
-            self._remove_transitive_edges(self.graph)
-            yield AssemblerResponse(
-                step=self.step_count(),
-                action="trim",
-                graph=GraphSnapshot.from_nx(self.graph),
-                active_contig=self._get_active_contings(),
-                extra={"trim_type": "trasitive_edges"},
-            )
+    def run_assembly(self) -> Generator[AssemblerResponse]:
+        """
+        Основной метод-генератор. Возвращает снимок графа на каждом шаге слияния.
+        """
+
+        # Крутим пошаговую инициализацию:
+        yield from self.initialize_graph_generator()
+
+        # Крутим пошаговую очистку:
+        if self.clean:
+            yield from self.trim_graph_generator()
 
         # Для быстрого нахождения самого тяжелого ребра (максимального перекрытия) инициализируем кучу
         edge_heap = []

@@ -200,9 +200,9 @@ class Transcriptor:
             **create_layout_settings(
                 shape,
                 center=self.scene_cache.center,
-                scale=300.0,
+                scale=800.0,
                 k=1,
-                radius=200,  # TODO: Заменить точные значения на расчет
+                radius=500,  # TODO: Заменить точные значения на расчет
             ).to_dict(),
         )
 
