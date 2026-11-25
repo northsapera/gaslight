@@ -64,7 +64,11 @@ class Orchestrator:
                 message=f"> Чистка графа; тип: {response.extra['trim_type']}",
             ),
             "merge": self._merge,
-            "final": lambda response: Final(graph=response.graph, shape="circle"),
+            "final": lambda response: Final(
+                graph=response.graph,
+                shape="circle",
+                message=f">>> Слияние завершено!\n\n>=> Итог <=<\nКонтиги:\n{ ({name: properties['length'] for name, properties in response.graph.properties['nodes'].items()}) }",
+            ),
             "actualize": lambda response: None,
         }
 
@@ -139,8 +143,8 @@ class Orchestrator:
 
 def launch():
     # ========================================================================================
-    input_path = Path("data/region_subset_trimmed_50.fastq")
-    output_path = Path("output/assembled_region_subset_trimmed_50.fastq")
+    input_path = Path("local/region_subset_trimmed_50.fastq")
+    output_path = Path("local/assembled_region_subset_trimmed_50.fastq")
     # ========================================================================================
 
     reads = parse_fastq(input_path)
@@ -158,7 +162,9 @@ def launch():
         20000,
     )
     # Создаем движок с помощью ассемблера
-    engine = create_engine(bus, reads, min_overlap=10, chunk_k=3, min_chunks=2)
+    engine = create_engine(
+        bus, reads, min_overlap=10, chunk_k=3, min_chunks=2, in_out_degrees=1
+    )
 
     orch = Orchestrator(bus)
 
