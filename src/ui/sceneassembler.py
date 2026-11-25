@@ -15,8 +15,9 @@
 from smarteventbus import EventBus, Handler, ThreadType
 
 from src.core.abstract_commands import RefreshGraphCommand
+from src.ui._transcriptor import Transcriptor
+from src.ui.core.customqgraphics import VisualizationContainer
 from src.ui.visualizer import *
-from src.ui.visualizer._transcriptor import Transcriptor
 
 __all__ = ["create_scene"]
 
