@@ -32,14 +32,6 @@ def _scale_coord(coords, scale, center):
     return new_coords
 
 
-def _scale_coord(coords, scale, center):
-    new_coords = (
-        ((coords[0] - center[0]) * scale) + center[0],
-        ((coords[1] - center[1]) * scale) + center[1],
-    )
-    return new_coords
-
-
 def random_layout_with_scale(
     G: nx.DiGraph | nx.Graph, scale: float, center: tuple[float, float], *args, **kwargs
 ):
@@ -81,10 +73,6 @@ layout_funcs = {
     "spring": nx.spring_layout,
     "circular": nx.circular_layout,
     "kamada_kawai": kamada_kawai_inverted,
-    "kamada_kawai": lambda center, *args, **kwargs: {
-        node: _scale_coord(pos, 3.0, center)
-        for node, pos in nx.kamada_kawai_layout(*args, center=center, **kwargs).items()
-    },
     "shell": nx.shell_layout,
     "spectral": nx.spectral_layout,
     "random": random_layout_with_scale,
@@ -114,8 +102,6 @@ def layout_coords(
         dict[str, tuple[float, float]]: Словарь `имя нода: точка`.
     """
 
-    if node_attributes is None:
-        node_attributes = set()
     if edge_attributes is None:
         edge_attributes = set()
 

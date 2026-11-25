@@ -63,15 +63,6 @@ class Orchestrator:
                 graph=response.graph,
                 message=f"> Чистка графа; тип: {response.extra['trim_type']}",
             ),
-            "init": lambda response: InitGraphCommand(
-                graph=response.graph,
-                shape="random",
-                message=f">>> Инициализация графа: осталось {response.extra.get('left')} нод",
-            ),
-            "trim": lambda response: TrimGraphCommand(
-                graph=response.graph,
-                message=f"> Чистка графа; тип: {response.extra['trim_type']}",
-            ),
             "merge": self._merge,
             "final": lambda response: Final(
                 graph=response.graph,
@@ -125,7 +116,6 @@ class Orchestrator:
                 contig_name: [(t[0], t[1], graph["edges"][t]) for t in merges_edges]
             },
             message=f"> Слияние нод: {merges_nodes}",
-            message=f"> Слияние нод: {merges_nodes}",
         )
 
         return command
@@ -137,10 +127,7 @@ class Orchestrator:
         command: AbstractCommand | None = self.descript_map[response.action](response)
 
         if response.next_step_is_another_block:
-        if response.next_step_is_another_block:
             return Event(name="ABSTRACT_COMMAND", kwargs={"command": command}), Event(
-                name="_DREFRESH_",
-                kwargs={"shape": "kamada_kawai", "graph": response.graph},
                 name="_DREFRESH_",
                 kwargs={"shape": "kamada_kawai", "graph": response.graph},
             )
