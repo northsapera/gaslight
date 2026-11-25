@@ -16,12 +16,10 @@ from src.ui.visualizer._visualgraph import (
     EdgeDraft,
     GraphView,
     NodeDraft,
-    VisualizationContainer,
 )
 
 __all__ = [
     "EdgeDraft",
     "GraphView",
     "NodeDraft",
-    "VisualizationContainer",
 ]

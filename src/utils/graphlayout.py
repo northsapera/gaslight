@@ -46,13 +46,33 @@ def random_layout_with_scale(
     return scaled_layout
 
 
+def kamada_kawai_inverted(
+    G, center: tuple[float, float], weight="weight", *args, **kwargs
+):
+    H = nx.Graph() if not G.is_directed() else nx.DiGraph()
+    H.add_nodes_from(G.nodes(data=True))
+
+    for u, v, data in G.edges(data=True):
+        orig_weight = data.get(weight, 1.0)
+
+        inv_weight = 1.0 / (orig_weight + 1e-5)
+
+        edge_data = data.copy()
+        edge_data["__layout_weight__"] = inv_weight
+        H.add_edge(u, v, **edge_data)
+
+    return {
+        node: _scale_coord(pos, 3.0, center)
+        for node, pos in nx.kamada_kawai_layout(
+            H, *args, weight="__layout_weight__", center=center, **kwargs
+        ).items()
+    }
+
+
 layout_funcs = {
     "spring": nx.spring_layout,
     "circular": nx.circular_layout,
-    "kamada_kawai": lambda center, *args, **kwargs: {
-        node: _scale_coord(pos, 3.0, center)
-        for node, pos in nx.kamada_kawai_layout(*args, center=center, **kwargs).items()
-    },
+    "kamada_kawai": kamada_kawai_inverted,
     "shell": nx.shell_layout,
     "spectral": nx.spectral_layout,
     "random": random_layout_with_scale,
@@ -82,8 +102,6 @@ def layout_coords(
         dict[str, tuple[float, float]]: Словарь `имя нода: точка`.
     """
 
-    if node_attributes is None:
-        node_attributes = set()
     if edge_attributes is None:
         edge_attributes = set()
 
