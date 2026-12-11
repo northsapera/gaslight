@@ -25,9 +25,12 @@ __all__ = [
     "AbstractCommand",
     "AbstractCommandType",
     "AlignmentCommand",
+    "ExtraCommand",
     "Final",
     "InitGraphCommand",
+    "InitReadCommand",
     "MergeNodesCommand",
+    "PosZoom",
     "RefreshGraphCommand",
     "TakeGraphWayCommand",
     "TrimGraphCommand",
@@ -39,7 +42,7 @@ command_counter = ThreadSafeCounter()
 
 
 @dataclass
-class AbstractCommand(ABC):
+class Command(ABC):
     """Базовый класс для всех команд"""
 
     id: int = field(default_factory=command_counter, init=False)
@@ -48,6 +51,19 @@ class AbstractCommand(ABC):
         result = {k: v for k, v in self.__dict__.items()}
         result.pop("id")
         return result
+
+
+@dataclass
+class AbstractCommand(Command, ABC):
+    """Базовый класс для всех абстрактных команд графа"""
+
+
+@dataclass
+class InitReadCommand(AbstractCommand):
+    graph: GraphSnapshot
+    new_read: str
+
+    message: str = ">>> Граф инициализируется..."
 
 
 @dataclass
@@ -106,6 +122,7 @@ class Final(AbstractCommand):
 class AbstractCommandType(Enum):
     """Энум для идентификации типов команд и хранения ссылки на класс"""
 
+    INIT_READ = InitReadCommand  # Инициализация графа
     INIT_GRAPH = InitGraphCommand  # Инициализация графа
     TRIM = TrimGraphCommand  # Чистка от пузырей и т.д.
     REFRESH = RefreshGraphCommand  # Распределение точек
@@ -113,6 +130,24 @@ class AbstractCommandType(Enum):
     TAKE_WAY = TakeGraphWayCommand  # Прокладывание пути
     ALIGNMENT = AlignmentCommand  # Выравнивание ридов
     FINAL = Final  # Конец слияния
+
+
+@dataclass
+class ExtraCommand(Command, ABC):
+    """Команды, дающие дополнительные возможности и требующие сложной транскрипции, например, масштабирование.
+    Предполагается ручной запуск.
+    """
+
+
+@dataclass
+class PosZoom(ExtraCommand):
+    zoom: float
+
+
+class ExtraCommandType(Enum):
+    """Энум для идентификации типов команд и хранения ссылки на класс"""
+
+    POSZOOM = PosZoom  # Масштабирование с сохранением размеров
 
 
 def create_command(cmd_type: AbstractCommandType, **kwargs) -> AbstractCommand:

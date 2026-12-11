@@ -12,7 +12,8 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 
+from src.ui.core.customqgraphics import SceneRect
 from src.ui.sceneassembler import *
 from src.ui.window import GraphSignalBridge, MainApp
 
-__all__ = ["GraphSignalBridge", "MainApp", "create_scene"]
+__all__ = ["GraphSignalBridge", "MainApp", "SceneRect", "create_scene"]

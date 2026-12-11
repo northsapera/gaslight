@@ -12,6 +12,14 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+
+from src.ui.core.customqgraphics import ObjectVisual
+from src.utils.hexchanger import argb, modify_hex_color
+
 NT_PALETTE = {
     "A": "#00b300",  # зелёный
     "C": "#1f77b4",  # синий
@@ -21,3 +29,31 @@ NT_PALETTE = {
     "N": "#7f7f7f",  # серый
 }
 NT_FALLBACK = "#202020"  # для незнакомых символов
+
+
+@dataclass(frozen=True)
+class OverlapVisual(ObjectVisual):
+    seq: str
+    color: str = argb("#499E9E40")
+    line_color: str = argb("#000000")
+    line_weight: int = 1
+    text_color: str = "atgc"
+    font: tuple[str, int] | tuple[str, int, int] | tuple[str, int, int, bool] | None = (
+        "Courier New",
+        8,
+        1000,
+    )
+    speed: float = 5
+    max_shifting_time: float = 2
+    text_lod: float = 0.3
+
+    @classmethod
+    def create_visual(cls, seq: str, *args, **kwargs) -> OverlapVisual:
+        return cls(seq=seq)
+
+
+overlap_visual_map: dict[str, type[ObjectVisual]] = {
+    "base": OverlapVisual,
+    "read": OverlapVisual,
+    "contig": OverlapVisual,
+}

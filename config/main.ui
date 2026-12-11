@@ -15,19 +15,43 @@
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
    <item>
-    <layout class="QGridLayout" name="gridLayout">
-     <item row="2" column="1">
-      <widget class="QPushButton" name="btnForward">
+    <layout class="QGridLayout" name="gridLayout" rowstretch="0,7,2,1,1">
+     <item row="2" column="0" colspan="2">
+      <widget class="QGraphicsView" name="overlap_graphicsView"/>
+     </item>
+     <item row="4" column="0">
+      <widget class="QTextEdit" name="textOutput"/>
+     </item>
+     <item row="1" column="0" colspan="2">
+      <widget class="QGraphicsView" name="graph_graphicsView"/>
+     </item>
+     <item row="3" column="0">
+      <widget class="QLineEdit" name="fastqpath"/>
+     </item>
+     <item row="3" column="1">
+      <widget class="QPushButton" name="Browse">
        <property name="text">
-        <string>PushButton</string>
+        <string>Browse</string>
        </property>
       </widget>
      </item>
-     <item row="1" column="0" colspan="2">
-      <widget class="QGraphicsView" name="graphicsView"/>
-     </item>
-     <item row="2" column="0">
-      <widget class="QTextEdit" name="textOutput"/>
+     <item row="4" column="1">
+      <layout class="QVBoxLayout" name="verticalLayout_2">
+       <item>
+        <widget class="QPushButton" name="btnLoad">
+         <property name="text">
+          <string>LOAD</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btnForward">
+         <property name="text">
+          <string>NEXT STEP</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
      </item>
     </layout>
    </item>

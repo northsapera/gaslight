@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import math
+import random
 import traceback
 import warnings
 from collections.abc import Callable, Hashable, Sequence
@@ -34,17 +35,22 @@ from smarteventbus import Event
 from src.core.abstract_commands import *
 from src.core.config import GraphShape, LayoutType, all_layouts, glayouts
 from src.core.graphsnapshot import *
+from src.ui.core.customqgraphics import SceneCache, VisualizationContainer
+from src.ui.overlap_animation._animation_calculator import (
+    calculate_init_ways_and_positions,
+    layout_staircase_graph,
+)
+from src.ui.overlap_animation._visualoverlap import ReadDraft
+from src.ui.overlap_animation.overlap_animation_config import overlap_visual_map
 from src.ui.visualizer._visualgraph import (
     EdgeDraft,
     ExtraFigureDraft,
     NodeDraft,
-    SceneCache,
-    VisualizationContainer,
 )
 from src.ui.visualizer.visualizer_config import (
     MicroloadingVisual,
     create_layout_settings,
-    visual_map,
+    graph_visual_map,
 )
 from src.utils.graphlayout import layout_coords
 from src.utils.hexchanger import argb
@@ -76,13 +82,23 @@ class Transcriptor:
       переменных или вызывать методы вручную из иных потоков**. Следует строить внешнюю обработку так, чтобы\
       **никакие другие модули и классы, кроме адреса инициализации транскриптора, не знали о его существовании**.\n
     > *Строго рекомендуется **никогда не создавать транскриптор вручную** вне функции-ассемблера.*
-    """
+    """  # TODO: Исправить докстринги
 
-    def __init__(self, scene_cache: SceneCache, container: VisualizationContainer):
-        self.scene_cache = scene_cache
-        self.container = container
+    def __init__(
+        self,
+        graph_scene_cache: SceneCache,
+        graph_container: VisualizationContainer,
+        overlap_scene_cache: SceneCache,
+        overlap_container: VisualizationContainer,
+        seed: int = 42,
+    ):
+        self.graph_scene_cache = graph_scene_cache
+        self.graph_container = graph_container
+        self.overlap_scene_cache = overlap_scene_cache
+        self.overlap_container = overlap_container
 
-        self.command_map: dict[type[AbstractCommand], Callable] = {
+        self.abs_command_map: dict[type[AbstractCommand], Callable] = {
+            InitReadCommand: self.init_read,
             InitGraphCommand: self.init_graph,
             TrimGraphCommand: self.trim_graph,
             RefreshGraphCommand: self.refresh_graph,
@@ -91,14 +107,22 @@ class Transcriptor:
             AlignmentCommand: self.alignment,
             Final: self.final,
         }
+        self.ext_command_map: dict[type[ExtraCommand], Callable] = {
+            PosZoom: self.poszoom,
+        }
 
         self.microloading_counts = itertools.count()
         self.microloading_flags: dict[str, MicroloadingDict] = {}
 
-    async def transcript(self, command: AbstractCommand):
+        self.reads_layout: dict[str, tuple[float, float]] = {}
+
+        self.rand = random.Random(seed)
+
+    @staticmethod
+    async def _execute(command, command_map):
         data = command.to_dict()
 
-        func = self.command_map[type(command)](**data)
+        func = command_map[type(command)](**data)
 
         try:
             result = await func
@@ -110,25 +134,31 @@ class Transcriptor:
                 f"\nПроизошла ошибка исполнения команды {command.__class__.__name__}:\n\n{error_traceback_string}"
             )
 
+    async def transcript(self, command: AbstractCommand):
+        return await self._execute(command, self.abs_command_map)
+
+    async def do(self, command: ExtraCommand):
+        return await self._execute(command, self.ext_command_map)
+
     # region Получение объектов сцены
 
     def _get_names(self, elements: dict | MappingProxyType) -> list[str]:
         return list(elements)
 
-    @property
-    def _objects(self) -> MappingProxyType[str, MappingProxyType[str, Any]]:
-        return self.scene_cache.objects
+    def _objects(
+        self, cache: SceneCache
+    ) -> MappingProxyType[str, MappingProxyType[str, Any]]:
+        return cache.objects
 
-    @property
-    def _objects_names(self) -> list[str]:
-        return self._get_names(self._objects)
+    def _objects_names(self, cache: SceneCache) -> list[str]:
+        return self._get_names(self._objects(cache=cache))
 
     @property
     def _nodes(self) -> MappingProxyType[str, MappingProxyType[str, Any]]:
         return MappingProxyType(
             {
                 k: v
-                for k, v in self._objects.items()
+                for k, v in self._objects(cache=self.graph_scene_cache).items()
                 if v["object_type"] == "Node" and v["alive"] == True
             }
         )
@@ -142,7 +172,7 @@ class Transcriptor:
         return MappingProxyType(
             {
                 k: v
-                for k, v in self._objects.items()
+                for k, v in self._objects(cache=self.graph_scene_cache).items()
                 if v["object_type"] == "Edge" and v["alive"] == True
             }
         )
@@ -151,11 +181,27 @@ class Transcriptor:
     def _edges_names(self) -> list[str]:
         return self._get_names(self._edges)
 
+    @property
+    def _reads(self) -> MappingProxyType[str, MappingProxyType[str, Any]]:
+        return MappingProxyType(
+            {
+                k: v
+                for k, v in self._objects(cache=self.overlap_scene_cache).items()
+                if v["object_type"] == "Read" and v["alive"] == True
+            }
+        )
+
+    @property
+    def _reads_names(self) -> list[str]:
+        return self._get_names(self._reads)
+
     # endregion Получение объектов сцены
 
     # region Вспомогательные функции
 
-    def check_synchronization(self, graph: GraphSnapshot) -> SyncResult:
+    def check_synchronization(
+        self, graph: GraphSnapshot
+    ) -> tuple[SyncResult, SyncResult]:
         graph_nodes: dict[str, dict[str, Hashable]] = graph.properties["nodes"]
         graph_edges: dict[tuple, dict[str, Hashable]] = graph.properties["edges"]
 
@@ -167,10 +213,15 @@ class Transcriptor:
             (e["source_node_name"], e["target_node_name"]) for e in self._edges.values()
         }
 
+        visual_reads: set[str] = set(self._reads_names)
+
         unq_graph_nodes = graph_nodes_set - visual_nodes
         unq_graph_edges = graph_edges_set - visual_edges
         unq_visual_nodes = visual_nodes - graph_nodes_set
         unq_visual_edges = visual_edges - graph_edges_set
+
+        unq_graph_reads = graph_nodes_set - visual_reads
+        unq_visual_reads = visual_reads - graph_nodes_set
 
         unq_graph_nodes_wp = {
             k: v for k, v in graph_nodes.items() if k in unq_graph_nodes
@@ -179,15 +230,44 @@ class Transcriptor:
             k: v for k, v in graph_edges.items() if k in unq_graph_edges
         }
 
-        is_diff = bool(
+        unq_graph_reads_wp = {
+            k: v for k, v in graph_nodes.items() if k in unq_graph_reads
+        }
+
+        graph_is_diff = bool(
             unq_graph_nodes or unq_graph_edges or unq_visual_nodes or unq_visual_edges
         )
+        overlap_is_diff = bool(unq_graph_reads or unq_visual_reads)
 
         return {
-            "is_diff": is_diff,
+            "is_diff": graph_is_diff,
             "_graph": (unq_graph_nodes_wp, unq_graph_edges_wp),
             "_visual": (unq_visual_nodes, unq_visual_edges),
-        }
+        }, {
+            "is_diff": overlap_is_diff,
+            "_graph": (unq_graph_reads_wp, {}),
+            "_visual": (unq_visual_reads, set()),
+        }  # TODO: Переделать SyncResult gод новые реалии (появление новой сцены)
+
+    def get_random_position(
+        self, cache: SceneCache, scale: float = 1
+    ) -> tuple[float, float]:
+        x = (
+            self.rand.randint(
+                round(cache.rect["left"]),
+                round(cache.rect["right"]),
+            )
+            - cache.center[0]
+        ) * scale + cache.center[0]
+        y = (
+            self.rand.randint(
+                round(cache.rect["top"]),
+                round(cache.rect["bottom"]),
+            )
+            - cache.center[1]
+        ) * scale + cache.center[1]
+
+        return (x, y)
 
     def _get_graph_coords(
         self, graph: GraphSnapshot, shape: LayoutType
@@ -199,7 +279,7 @@ class Transcriptor:
             edge_attributes={"weight"},
             **create_layout_settings(
                 shape,
-                center=self.scene_cache.center,
+                center=self.graph_scene_cache.center,
                 scale=800.0,
                 k=1,
                 radius=500,  # TODO: Заменить точные значения на расчет
@@ -299,11 +379,11 @@ class Transcriptor:
         # Если дошли сюда, то распределяем по кругу базовым методом
         circle_settings = create_layout_settings(
             shape="circle",
-            center=self.scene_cache.center,
+            center=self.graph_scene_cache.center,
             radius=round(
                 min(
-                    self.scene_cache.rect["width"] // 2,
-                    self.scene_cache.rect["height"] // 2,
+                    self.graph_scene_cache.rect["width"] // 2,
+                    self.graph_scene_cache.rect["height"] // 2,
                     500,  # TODO: Придумать, как лучше пробрасывать радиус (может, ввести self.look_size в качестве базового отсчета)
                 )
             ),
@@ -325,12 +405,12 @@ class Transcriptor:
     # region - рисующие
 
     def add_elements(self, objects: Sequence[NodeDraft | EdgeDraft]):
-        self.container.add_elements(objects)
+        self.graph_container.add_elements(objects)
 
     def remove_elements(self, objects: set[str]):
-        self.container.remove_elements(objects)
+        self.graph_container.remove_elements(objects)
 
-    def synchronize(self, elements: SyncResult):
+    def synchronize_graph(self, elements: SyncResult):
         elements_to_add = elements["_graph"]
         elements_to_remove = elements["_visual"]
 
@@ -348,21 +428,21 @@ class Transcriptor:
             ):
                 edges_tuples_to_remove_cleaned.add(edge_tuple)
 
-        rect = self.scene_cache.rect
-
         nodes_to_add = []
         for n, properties in nodes_names_to_add.items():
             node_conf = (
-                visual_map[properties.get("status", "read")]
+                graph_visual_map[properties.get("status", "read")]
                 .create_visual(**properties)
                 .to_dict()
             )
 
+            x, y = self.get_random_position(cache=self.graph_scene_cache, scale=0.3)
+
             nodes_to_add.append(
                 NodeDraft(
                     name=n,
-                    x=uniform(rect["left"], rect["right"]),
-                    y=uniform(rect["top"], rect["bottom"]),
+                    x=x,
+                    y=y,
                     **node_conf,
                 )
             )
@@ -370,7 +450,7 @@ class Transcriptor:
         edges_to_add = []
         for t, properties in edges_tuples_to_add.items():
             edge_conf = (
-                visual_map[properties.get("status", "standartedge")]
+                graph_visual_map[properties.get("status", "standartedge")]
                 .create_visual(**properties)
                 .to_dict()
             )
@@ -394,8 +474,38 @@ class Transcriptor:
                 }
             )
 
-        self.container.add_elements(nodes_to_add + edges_to_add)
-        self.container.remove_elements(nodes_names_to_remove | edges_names_to_remove)
+        self.graph_container.add_elements(nodes_to_add + edges_to_add)
+        self.graph_container.remove_elements(
+            nodes_names_to_remove | edges_names_to_remove
+        )
+
+    async def synchronize_overlap(
+        self, elements: SyncResult, graph: GraphSnapshot | None
+    ):
+        elements_to_add: dict[str, dict[str, Any]] = elements["_graph"][0]
+        elements_to_remove = elements["_visual"][0]
+
+        reads_to_add = []
+        for n, properties in elements_to_add.items():
+            read_conf = (
+                overlap_visual_map[properties.get("status", "read")]
+                .create_visual(**properties)
+                .to_dict()
+            )
+            reads_to_add.append(ReadDraft(name=n, x=0, y=-10, **read_conf))
+
+        self.overlap_container.add_elements(reads_to_add)
+        self.overlap_container.remove_elements(elements_to_remove)
+
+        if graph is not None:
+            layout = layout_staircase_graph(graph=graph)
+            self.reads_layout = layout
+
+            await asyncio.sleep(1)
+
+            self.overlap_container.change_elements(
+                {n: {"point": p} for n, p in self.reads_layout.items()}
+            )
 
     def gather_at_point(
         self,
@@ -406,12 +516,12 @@ class Transcriptor:
             names = self._nodes_names
 
         if point is None:
-            pos = [self._objects[n]["pos"] for n in names]
+            pos = [self._objects(cache=self.graph_scene_cache)[n]["pos"] for n in names]
             point = self._get_center(pos)
 
         targets = {name: {"point": point} for name in names}
 
-        self.container.change_elements(targets)
+        self.graph_container.change_elements(targets)
 
     async def circle_movement(
         self,
@@ -454,7 +564,7 @@ class Transcriptor:
                 }
 
                 # Передаем состояния в потокобезопасный контейнер
-                self.container.change_elements(targets)
+                self.graph_container.change_elements(targets)
 
                 # Ждем перед следующим шагом
                 await asyncio.sleep(step_interval)
@@ -504,6 +614,34 @@ class Transcriptor:
 
         self.gather_at_point(names=names, point=center)
 
+    async def _merge_overlap(
+        self,
+        merge_name: str,
+        node_cont: tuple[list[str], dict],
+    ):
+        print(node_cont)
+        node_group, merge_node_properties = node_cont
+
+        u = node_group[0]
+        v = node_group[-1]
+
+        ux, uy = cast(tuple[float, float], self._reads[u]["pos"])
+        vx, vy = cast(tuple[float, float], self._reads[v]["pos"])
+
+        read_conf = (
+            overlap_visual_map[merge_node_properties.get("status", "contig")]
+            .create_visual(**merge_node_properties)
+            .to_dict()
+        )
+        read = ReadDraft(name=merge_name, x=ux, y=uy, **read_conf)
+
+        self.overlap_container.change_elements({v: {"point": (vx, uy)}})
+
+        await asyncio.sleep(4)
+
+        self.overlap_container.remove_elements(set(node_group))
+        self.overlap_container.add_elements([read])
+
     async def _merge(
         self,
         merge_name: str,
@@ -513,23 +651,27 @@ class Transcriptor:
 
         node_group, merge_node_properties = node_cont
 
+        asyncio.create_task(
+            self._merge_overlap(merge_name=merge_name, node_cont=node_cont)
+        )
+
         # Получаем центр между группой точек
         pos = [self._nodes[n]["pos"] for n in node_group]
         center = self._get_center(pos)
 
         # Начинаем их сдвигать вместе
-        self.container.change_elements({n: {"point": center} for n in node_group})
+        self.graph_container.change_elements({n: {"point": center} for n in node_group})
 
         await asyncio.sleep(1)
 
         # Убиваем старые ноды и добавляем смердженный
-        self.container.remove_elements(set(node_group))
+        self.graph_container.remove_elements(set(node_group))
         node_conf = (
-            visual_map[merge_node_properties.get("status", "contig")]
+            graph_visual_map[merge_node_properties.get("status", "contig")]
             .create_visual(**merge_node_properties)
             .to_dict()
         )
-        self.container.add_elements(
+        self.graph_container.add_elements(
             [NodeDraft(name=merge_name, x=center[0], y=center[1], **node_conf)]
         )
 
@@ -537,7 +679,7 @@ class Transcriptor:
         edges = []
         for t in new_edges:
             edge_conf = (
-                visual_map[t[2].get("status", "standartedge")]
+                graph_visual_map[t[2].get("status", "standartedge")]
                 .create_visual(**t[2])
                 .to_dict()
             )
@@ -550,7 +692,7 @@ class Transcriptor:
                 )
             )
 
-        self.container.add_elements(edges)
+        self.graph_container.add_elements(edges)
 
     async def _stop_microloading(self, event: asyncio.Event, names: list[set[str]]):
         event.clear()
@@ -561,7 +703,7 @@ class Transcriptor:
 
             await asyncio.sleep(0.5)
 
-            self.container.remove_elements(elements=n)
+            self.graph_container.remove_elements(elements=n)
 
     async def start_microloading(
         self,
@@ -576,9 +718,12 @@ class Transcriptor:
         count = next(self.microloading_counts)
 
         if target is None:
-            target = self.scene_cache.center
+            target = self.graph_scene_cache.center
         elif isinstance(target, str):
-            target = cast(tuple[float, float], self._objects[target]["pos"])
+            target = cast(
+                tuple[float, float],
+                self._objects(cache=self.graph_scene_cache)[target]["pos"],
+            )
 
         if flag_id is not None:
             microloading_flag = (
@@ -606,13 +751,13 @@ class Transcriptor:
             )
             new_radiuses.update({name: {"radius": MicroloadingVisual.radius}})
 
-        self.container.add_elements(circles)
+        self.graph_container.add_elements(circles)
 
         await asyncio.sleep(0.5)
 
         names = set(new_radiuses)
 
-        self.container.change_elements(new_radiuses)
+        self.graph_container.change_elements(new_radiuses)
         asyncio.create_task(
             self.circle_movement(
                 names=names,
@@ -648,11 +793,128 @@ class Transcriptor:
         ]
         await asyncio.gather(*tasks)
 
+    async def poszoom(self, zoom: float):
+        self.graph_container.change_elements(
+            {
+                n: {
+                    "point": (
+                        round(
+                            (p["pos"][0] - self.graph_scene_cache.center[0]) * zoom
+                            + self.graph_scene_cache.center[0]
+                        ),
+                        round(
+                            (p["pos"][1] - self.graph_scene_cache.center[1]) * zoom
+                            + self.graph_scene_cache.center[1]
+                        ),
+                    )
+                }
+                for n, p in self._nodes.items()
+            }
+        )
+
     # endregion - рисующие
 
     # endregion Аниматики
 
     # region Программатор
+
+    async def init_read(self, graph: GraphSnapshot, new_read: str, *args, **kwargs):
+        edge_tuples = list(graph.edges)
+
+        node_properties: dict[str, Any] = graph.properties["nodes"][new_read]
+        node_conf = (
+            graph_visual_map[node_properties.get("status", "read")]
+            .create_visual(**node_properties)
+            .to_dict()
+        )
+
+        x, y = self.get_random_position(cache=self.graph_scene_cache, scale=0.25)
+
+        node = NodeDraft(
+            name=new_read,
+            x=x,
+            y=y,
+            **node_conf,
+        )
+
+        read_conf = (
+            overlap_visual_map[node_properties.get("status", "read")]
+            .create_visual(**node_properties)
+            .to_dict()
+        )
+        read = ReadDraft(
+            name=new_read, x=0, y=-1, **read_conf
+        )  # TODO: Возможно изменить координаты
+
+        self.graph_container.add_elements([node])
+        self.overlap_container.add_elements([read])
+
+        overlap_animation_plan = calculate_init_ways_and_positions(
+            graph=graph, new_node=new_read
+        )
+        self.reads_layout = overlap_animation_plan.result_positions
+
+        for way in overlap_animation_plan.ways:
+            await asyncio.sleep(0.1)
+            self.overlap_container.change_elements(
+                {
+                    new_read: {
+                        "parent_name": way.anchor,
+                    }
+                }
+            )
+            await asyncio.sleep(1)
+
+            positions = way.positions
+
+            for step in way.steps:
+                point = (positions[step], 0.5)
+
+                self.overlap_container.change_elements({new_read: {"point": point}})
+                await asyncio.sleep(4 if step in ["overlap"] else 2)
+
+            if way.edge not in edge_tuples:
+                warnings.warn("Code 03")  # TODO: Добавить предупреждение
+                continue
+
+            edge_properties: dict[str, Any] = graph.properties["edges"][way.edge]
+            edge_conf = (
+                graph_visual_map[edge_properties.get("status", "standartedge")]
+                .create_visual(**edge_properties)
+                .to_dict()
+            )
+
+            self.graph_container.add_elements(
+                [
+                    EdgeDraft(
+                        name="__".join(way.edge),
+                        source_node_name=way.edge[0],
+                        target_node_name=way.edge[1],
+                        **edge_conf,
+                    )
+                ]
+            )
+
+        await asyncio.sleep(0.5)
+
+        await self.overlap_container.change_by_steps(
+            [
+                {
+                    new_read: {
+                        "parent_name": None,
+                    }
+                },
+                {
+                    n: {"point": coords}
+                    for n, coords in self.reads_layout.items()
+                    if self._reads[n]["parent_name"] is None
+                },
+                {new_read: {"point": self.reads_layout[new_read]}},
+            ],
+            pause=1,
+        )
+
+        await asyncio.sleep(1)
 
     async def init_graph(
         self, graph: GraphSnapshot, shape: GraphShape, *args, **kwargs
@@ -678,7 +940,7 @@ class Transcriptor:
         for n in node_names:
             node_properties: dict[str, Any] = graph.properties["nodes"][n]
             node_conf = (
-                visual_map[node_properties.get("status", "read")]
+                graph_visual_map[node_properties.get("status", "read")]
                 .create_visual(**node_properties)
                 .to_dict()
             )
@@ -696,7 +958,7 @@ class Transcriptor:
         for t in edge_tuples:
             edge_properties: dict[str, Any] = graph.properties["edges"][t]
             edge_conf = (
-                visual_map[edge_properties.get("status", "standartedge")]
+                graph_visual_map[edge_properties.get("status", "standartedge")]
                 .create_visual(**edge_properties)
                 .to_dict()
             )
@@ -710,44 +972,47 @@ class Transcriptor:
                 )
             )
 
-        self.container.add_elements(nodes)
-        self.container.add_elements(edges)
+        self.graph_container.add_elements(nodes)
+        self.graph_container.add_elements(edges)
 
     async def trim_graph(self, graph: GraphSnapshot, *args, **kwargs):
-        diff = self.check_synchronization(graph=graph)
-        trimmed = diff["_visual"]
+        graph_diff, overlap_diff = self.check_synchronization(graph=graph)
+        trimmed = graph_diff["_visual"]
 
-        self.container.change_elements(
+        self.graph_container.change_elements(
             {node: {"color": argb("#FF000096")} for node in trimmed[0]}
         )  # TODO: Заменить точные, вынести наружу
-        self.container.change_elements(
+        self.graph_container.change_elements(
             {"__".join(edge): {"color": argb("#1100FFC1")} for edge in trimmed[1]}
         )
 
         await asyncio.sleep(2.5)
 
-        self.synchronize(diff)
+        self.synchronize_graph(graph_diff)
+        await self.synchronize_overlap(overlap_diff, graph=None)
 
     async def refresh_graph(
         self, shape: GraphShape, graph: GraphSnapshot | None = None, *args, **kwargs
     ):
         # Еcли передан граф, проверяем синхронизацию
         if graph is not None:
-            diff = self.check_synchronization(graph=graph)
+            graph_diff, overlap_diff = self.check_synchronization(graph=graph)
 
-            if diff["is_diff"]:
+            if graph_diff["is_diff"]:
                 warnings.warn(
-                    f"A desynchronization of objects between the graph and the scene has been detected! Differences: only scene - {diff['_visual']}; only graph - {set(diff['_graph'][0]), set(diff['_graph'][1])}"
+                    f"A desynchronization of objects between the graph and the scene has been detected! Differences: only scene - {graph_diff['_visual']}; only graph - {set(graph_diff['_graph'][0]), set(graph_diff['_graph'][1])}"
                 )
 
                 try:
-                    self.synchronize(diff)
+                    self.synchronize_graph(graph_diff)
 
                 except Exception as e:  # noqa: BLE001
                     warnings.warn(
                         f"Cannot resolve the desynchronization conflict! The nodes will be arranged in a circle. Error: {e}"
                     )
                     shape = "circle"
+
+            await self.synchronize_overlap(overlap_diff, graph=graph)
 
         # Если переданная форма неправильная
         if shape not in all_layouts:
@@ -773,7 +1038,7 @@ class Transcriptor:
             names=names, shape=shape, graph=graph, graph_coords=nods_coords
         )
 
-        self.container.change_elements(targets)
+        self.graph_container.change_elements(targets)
 
     async def merge(
         self,
@@ -791,8 +1056,6 @@ class Transcriptor:
 
         if not nodes:
             return
-
-        print(nodes)
 
         tasks = [
             self._merge(
@@ -813,7 +1076,9 @@ class Transcriptor:
     async def final(self, graph: GraphSnapshot, *args, **kwargs):
 
         await asyncio.sleep(2)
-        self.synchronize(self.check_synchronization(graph=graph))
+        graph_diff, overlap_diff = self.check_synchronization(graph=graph)
+        self.synchronize_graph(graph_diff)
+        await self.synchronize_overlap(overlap_diff, graph=graph)
 
         await asyncio.sleep(2)
         await self.refresh_graph(shape="circle", graph=graph)

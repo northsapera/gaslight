@@ -17,6 +17,7 @@ from src.assembler.engine.engine_config import *
 from src.assembler.engine.gaslight import *
 
 __all__ = [
+    "AssemblerConfig",
     "AssemblerResponse",
     "AssemblerResponseTypes",
     "EngineInput",

@@ -16,24 +16,15 @@
 
 from __future__ import annotations
 
-import asyncio
 import math
-import sys
-import threading
-import time
 import warnings
-from collections.abc import Hashable
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Any, Literal, cast
 
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPen, QPolygonF, QTransform
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPen, QTransform
 from PySide6.QtWidgets import (
-    QApplication,
     QGraphicsItem,
-    QGraphicsLineItem,
-    QGraphicsScene,
     QGraphicsView,
     QStyleOptionGraphicsItem,
 )
@@ -43,20 +34,11 @@ from src.ui.overlap_animation.overlap_animation_config import NT_FALLBACK, NT_PA
 
 
 @dataclass(frozen=True)
-class Way:
-    anchor: str
-    way: list[float]
-    steps: list[str]
-    # time: float = 3
-    # ratio: tuple[float, ...] = (4, 2, 4)
-
-
-@dataclass(frozen=True)
 class ReadDraft(Draft):
     seq: str
     x: float
     y: float
-    color: QColor | str = "#0793AC"
+    color: QColor | str | Literal["atgc"] = "#0793AC"
     line_color: QColor | str = "#000000"
     line_weight: int = 1
     text_color: QColor | str = "#FFFFFF"
@@ -67,9 +49,9 @@ class ReadDraft(Draft):
         | tuple[str, int, int, bool]
         | None
     ) = None
-    speed: float = 0.8
+    speed: float = 0.5
     max_shifting_time: float = 10
-    text_lod: float = 0.6
+    text_lod: float = 0.3
     parent_name: str | None = None
 
     @property
@@ -114,9 +96,9 @@ class Read(QGraphicsItem):
         | tuple[str, int, int]
         | tuple[str, int, int, bool]
         | None = None,
-        speed: float = 0.1,
+        speed: float = 0.5,
         max_shifting_time: float = 10,
-        text_lod: float = 0.6,
+        text_lod: float = 0.3,
         parent_name: str | None = None,
         parent: QGraphicsItem | None = None,
     ):
@@ -130,6 +112,8 @@ class Read(QGraphicsItem):
 
         self.name = name
         self.seq = seq
+        self.hint = name
+        self.setToolTip(self.hint)
 
         self.setPos(x, y)
 
@@ -314,9 +298,19 @@ class Read(QGraphicsItem):
         rect = self._sequence_rect()
         left, top = rect.left(), rect.top()
 
-        # 1. Рамка и фон всей фигуры.
+        use_palette = (
+            isinstance(self.text_color, str) and self.text_color.lower() == "atgc"
+        )
+
+        lod = QStyleOptionGraphicsItem.levelOfDetailFromTransform(
+            painter.worldTransform()
+        )
+        show_letters = lod > self.text_lod
+
         pen = QPen(self.line_color)
         pen.setWidth(self.line_weight)
+
+        # 1. Рамка и фон всей фигуры.
         painter.setPen(pen)
         painter.setBrush(self.color)
         painter.drawRect(rect)
@@ -324,7 +318,28 @@ class Read(QGraphicsItem):
         if not self.seq:
             return
 
-        # 2. Внутренние вертикальные разделители клеток.
+        # 2a. Мелкий масштаб + палитра: вместо букв — разноцветные ячейки.
+        if use_palette and not show_letters:
+            for i, char in enumerate(self.seq):
+                cell = QRectF(
+                    left + i * self._cell_size,
+                    top,
+                    self._cell_size,
+                    self._row_height,
+                )
+                color = QColor(NT_PALETTE.get(char.upper(), NT_FALLBACK))
+                color.setAlpha(min(round(self.color.alpha() * 1.5), 255))
+                # Косметическое перо того же цвета — убирает швы между клетками.
+                painter.setPen(QPen(color, 0))
+                painter.setBrush(color)
+                painter.drawRect(cell)
+
+            # Возвращаем рамку наверх — заливки клеток перекрыли её.
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(rect)
+
+        # 2b. Внутренние вертикальные разделители клеток.
         if self.line_weight > 0 and len(self.seq) > 1:
             painter.setPen(pen)
             bottom = top + self._row_height
@@ -333,17 +348,10 @@ class Read(QGraphicsItem):
                 painter.drawLine(QPointF(x, top), QPointF(x, bottom))
 
         # 3. Буквы — только когда масштаб достаточно крупный.
-        lod = QStyleOptionGraphicsItem.levelOfDetailFromTransform(
-            painter.worldTransform()
-        )
-        if lod <= self.text_lod:
+        if not show_letters:
             return
 
         painter.setFont(self._fitted_font())
-
-        use_palette = (
-            isinstance(self.text_color, str) and self.text_color.lower() == "atgc"
-        )
 
         for i, char in enumerate(self.seq):
             cell = QRectF(
@@ -418,9 +426,22 @@ class Read(QGraphicsItem):
 
         dist = math.hypot(diff_x, diff_y)
 
-        # 1. Сначала — пересчёт шага при смене цели, чтобы dx/dy гарантированно
-        #    соответствовали текущей цели (иначе будет преждевременный телепорт).
-        if self._cur_target_pos is None or self.target_pos != self._cur_target_pos:
+        # Знак проекции текущей скорости на направление к цели:
+        #   > 0 — движемся к цели,
+        #   <= 0 — либо проскочили цель (вектор развернулся),
+        #          либо dx/dy обнулились (телепорт) и мы стоим на месте,
+        #          хотя dist != 0.
+        velocity_dot_target = self.dx * diff_x + self.dy * diff_y
+        needs_recompute = (
+            self._cur_target_pos is None
+            or self.target_pos != self._cur_target_pos
+            or velocity_dot_target <= 0
+        )
+
+        # 1. Пересчёт шага при смене цели, при потере направления (телепорт)
+        #    или при проскоке цели — чтобы dx/dy гарантированно смотрели
+        #    в сторону актуальной цели.
+        if needs_recompute:
             self._cur_target_pos = QPointF(self.target_pos)
             effective_speed = max(self.speed, dist / (self.max_shifting_time / 2))
             self.dx = effective_speed * diff_x / dist
@@ -445,11 +466,66 @@ class Read(QGraphicsItem):
         ):
             self.recalculate_parent(self._get_parent(self.parent_name))
 
+    def _change_color(self):
+        if self.color == self.target_color:
+            return
+
+        cur_r = self.color.redF()
+        cur_g = self.color.greenF()
+        cur_b = self.color.blueF()
+        cur_a = self.color.alphaF()
+
+        tgt_r = self.target_color.redF()
+        tgt_g = self.target_color.greenF()
+        tgt_b = self.target_color.blueF()
+        tgt_a = self.target_color.alphaF()
+
+        diff_r = tgt_r - cur_r
+        diff_g = tgt_g - cur_g
+        diff_b = tgt_b - cur_b
+        diff_a = tgt_a - cur_a
+
+        if (
+            abs(diff_r) < 0.01
+            and abs(diff_g) < 0.01
+            and abs(diff_b) < 0.01
+            and abs(diff_a) < 0.01
+        ):
+            self.color = self.target_color
+            self.update()
+            return
+
+        easing_factor = 1 / self.max_shifting_time
+
+        new_r = cur_r + diff_r * easing_factor
+        new_g = cur_g + diff_g * easing_factor
+        new_b = cur_b + diff_b * easing_factor
+        new_a = cur_a + diff_a * easing_factor
+
+        self.color.setRgbF(new_r, new_g, new_b, new_a)
+        self.update()
+
+    def _check_living(self):
+        if not self.alive:
+            if self.color != QColor("00000000") and self.target_color != QColor(
+                "00000000"
+            ):
+                self.target_color = QColor("00000000")
+
+            elif self.color == QColor("00000000") and not self.childItems():
+                scene = self.scene()
+                if scene is not None:
+                    scene.removeItem(self)
+
     def advance(self, phase: int) -> None:
         if phase == 0:
+            self._check_living()
             self._check_parent()
 
+            return super().advance(phase)
+
         self._shifting()
+        self._change_color()
 
         return super().advance(phase)
 
@@ -491,6 +567,13 @@ class OverlapScene(RemoteScene):
         self._cell_size = cell_size
         self._row_height = row_height
 
+        self.changed.connect(self.expand_scene_rect)
+
+    def expand_scene_rect(self):
+        rect = self.itemsBoundingRect()
+        rect.setTopLeft(QPointF(0, 0))
+        self.setSceneRect(self.sceneRect().united(rect))
+
 
 class OverlapView(RemoteView):
     def __init__(
@@ -524,13 +607,11 @@ class OverlapView(RemoteView):
             },
         )
 
-        # Отключаем скроллбары для чистоты интерфейса
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-
         # ВАЖНО: зум и скейл относительно курсора
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.centerOn(0, 0)
+        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
 
         # Переменные для перетаскивания сцены правой кнопкой мыши
         self._is_panning = False
@@ -590,100 +671,3 @@ class OverlapView(RemoteView):
             super().mouseReleaseEvent(event)
 
     # endregion Масштабирование
-
-
-# =========================================================================================================
-# =========================================================================================================
-# =========================================================================================================
-
-
-def main():
-    app = QApplication(sys.argv)
-
-    cont = VisualizationContainer()
-
-    # Короткий рид, крупные клетки
-    read1 = ReadDraft(
-        name="r1",
-        seq="ACGTACGT",
-        x=7,
-        y=7,
-        color="#b6b0b0ff",
-        line_color="#000000",
-        line_weight=1,
-        text_color="atgc",
-        font=("Courier New", 8, 1000),
-        text_lod=0.0,  # отключаем LOD-порог, чтобы буквы видны всегда
-    )
-
-    # Длинный рид, мелкие клетки — проверяем масштабирование шрифта
-    read2 = ReadDraft(
-        name="r2",
-        seq="ACGTACGTACGTACGTACGT",
-        x=-1,
-        y=0,
-        color="#e67e22",
-        text_lod=0.0,
-    )
-
-    read3 = ReadDraft(
-        name="r3",
-        seq="ACGCGAAAACGTACGTACGT",
-        x=-1,
-        y=1,
-        color="#1be700",
-        text_lod=0.0,
-    )
-
-    async def anim(cont: VisualizationContainer):
-        await asyncio.sleep(1)
-
-        cont.add_elements([read1])
-        await asyncio.sleep(1)
-        cont.add_elements([read2, read3])
-
-        await asyncio.sleep(1)
-        await cont.change_by_steps(
-            [
-                {
-                    read2.name: {"parent_name": read1.name},
-                    read3.name: {"parent_name": read1.name},
-                },
-                {
-                    read2.name: {"point": (0, 1)},
-                    read3.name: {"point": (-4, -1)},
-                },
-            ]
-        )
-
-        await asyncio.sleep(5)
-        await cont.change_by_steps(
-            [
-                {read3.name: {"parent_name": read2.name}},
-                {read3.name: {"point": (-1, 1)}},
-            ]
-        )
-
-    def launch_animation():
-        asyncio.run(anim(cont=cont))
-
-    t = threading.Thread(target=launch_animation, daemon=True)
-
-    view = OverlapView(
-        x=-50, y=-50, width=600, height=300, cell_size=24, row_height=24, container=cont
-    )
-    view.setWindowTitle("Read render test")
-
-    view.show()
-
-    t.start()
-
-    exit = app.exec()
-
-    t.join()
-
-    sys.exit(exit)
-
-
-if __name__ == "__main__":
-    main()

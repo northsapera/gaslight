@@ -18,7 +18,7 @@ import multiprocessing
 import warnings
 from typing import Literal
 
-from src.assembler.engine.gaslight import AssemblerResponse, GenomeAssemblyEngine
+from src.assembler.engine.gaslight import *
 
 __all__ = [
     "EngineInput",
@@ -28,8 +28,8 @@ __all__ = [
     "GAsLightTranslator",
 ]
 
-EngineInputSignals = ["NEXT", "__END__"]
-EngineInput = Literal["NEXT", "__END__"]
+EngineInputSignals = ["NEXT", "_actualize", "__END__"]
+EngineInput = Literal["NEXT", "_actualize", "__END__"]
 EngineOutput = Literal["STOP"]
 
 
@@ -49,12 +49,12 @@ class GAsLightDispatcher:
         self,
         in_queue: multiprocessing.Queue,
         out_queue: multiprocessing.Queue,
-        **kwargs,
+        config: AssemblerConfig,
     ):
         self.in_queue = in_queue
         self.out_queue = out_queue
 
-        self.engine = GenomeAssemblyEngine(**kwargs)
+        self.engine = GenomeAssemblyEngine(config)
 
     def run(self):
         avalaible = True
@@ -70,12 +70,15 @@ class GAsLightDispatcher:
                     avalaible = False
                     response = "STOP"
 
+            elif signal == "_actualize":
+                response = self.engine.get_actual_graph()
+
             elif signal == "__END__":
                 response = "__END__"
 
             else:
                 warnings.warn(
-                    f"Unknown input signal name! Available signals: {EngineInputSignals}"
+                    f"Unknown input signal name `{signal}`! Available signals: {EngineInputSignals}"
                 )
 
             if response is not None:

@@ -16,8 +16,10 @@ from src.assembler.engine import *
 from src.assembler.engineassembler import *
 
 __all__ = [
+    "AssemblerConfig",
     "AssemblerResponse",
     "AssemblerResponseTypes",
+    "Engine",
     "EngineInput",
     "create_engine",
 ]

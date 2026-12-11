@@ -1,14 +1,14 @@
 import networkx as nx
 
-from src.assembler.engine import GenomeAssemblyEngine
-from src.assembler.engine.engine_config import Sequence
+from src.assembler.engine import AssemblerConfig, GenomeAssemblyEngine
+from src.core.config import Sequence
 from src.core.graphsnapshot import GraphSnapshot
 
 
 def test_find_overlap():
     """Тест поиска точного оверлапа между суффиксом первой и префиксом второй строки."""
     # Передаем пустой список ридов, так как для этого метода сиквенсы не извлекаются из self.reads
-    engine = GenomeAssemblyEngine([], min_overlap=4)
+    engine = GenomeAssemblyEngine(AssemblerConfig([], min_overlap=4))
 
     # Перекрытие "ATCG" (длина 4)
     assert (
@@ -46,7 +46,7 @@ def test_initialize_graph_generator():
         Sequence(name="r2", seq="TACGTACG", quality="IIIIIIII"),
         Sequence(name="r3", seq="CGTACGTA", quality="IIIIIIII"),
     ]
-    engine = GenomeAssemblyEngine(reads, min_overlap=5, clean=False)
+    engine = GenomeAssemblyEngine(AssemblerConfig(reads, min_overlap=5, clean=False))
 
     # Прогоняем генератор инициализации до конца
     snapshots = list(engine.initialize_graph_generator())
@@ -74,7 +74,7 @@ def test_run_assembly_generator():
         Sequence(name="3", seq="BBCCDD", quality="IIIIII"),
     ]
     # min_overlap=3
-    engine = GenomeAssemblyEngine(reads, min_overlap=3)
+    engine = GenomeAssemblyEngine(AssemblerConfig(reads, min_overlap=3))
 
     assembler = engine.run_assembly()
 
@@ -111,7 +111,7 @@ def test_run_assembly_no_overlap():
         Sequence(name="2", seq="CCCCCC", quality="IIIIII"),
         Sequence(name="3", seq="GGGGGG", quality="IIIIII"),
     ]
-    engine = GenomeAssemblyEngine(reads, min_overlap=4, clean=False)
+    engine = GenomeAssemblyEngine(AssemblerConfig(reads, min_overlap=4, clean=False))
 
     # Запускаем сборку
     assembler = engine.run_assembly()
@@ -121,7 +121,7 @@ def test_run_assembly_no_overlap():
     # Проверяем действия в ответе (должна пройти инициализация и сразу финал, без слияний)
     actions = [s.action for s in states]
 
-    assert "init" in actions
+    assert "new_node" in actions
     assert "final" in actions
     # Шагов слияния ("merge") быть не должно
     assert "merge" not in actions
@@ -133,7 +133,7 @@ def test_run_assembly_no_overlap():
 
 def test_remove_tips():
     """Тест удаления коротких тупиков с учетом суммарной длины ветки и раннего выхода."""
-    engine = GenomeAssemblyEngine([], clean=True)
+    engine = GenomeAssemblyEngine(AssemblerConfig([], clean=True))
     graph = nx.DiGraph()
 
     # 1. Короткий тупик: A -> B (суммарная длина 5 + 5 - 2 = 8, что меньше порога 20)
@@ -163,7 +163,7 @@ def test_remove_tips():
 
 def test_remove_bubbles():
     """Тест поиска и схлопывания простых пузырей (структура 'ромб')."""
-    engine = GenomeAssemblyEngine([], clean=True)
+    engine = GenomeAssemblyEngine(AssemblerConfig([], clean=True))
     graph = nx.DiGraph()
 
     # Создаем структуру ромба: узел A расходится на B1 и B2, которые сходятся в C
@@ -199,7 +199,7 @@ def test_remove_bubbles():
 
 def test_remove_transitive_edges():
     """Тест удаления избыточных транзитивных рёбер."""
-    engine = GenomeAssemblyEngine([], clean=True)
+    engine = GenomeAssemblyEngine(AssemblerConfig([], clean=True))
     graph = nx.DiGraph()
 
     # Создаем узлы для треугольника: u -> w -> v и прямое ребро u -> v

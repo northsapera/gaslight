@@ -23,7 +23,7 @@ from smarteventbus import Event, EventBus, Handler
 from src.assembler.engine import *
 from src.core.config import Sequence
 
-__all__ = ["create_engine"]
+__all__ = ["Engine", "create_engine"]
 
 
 class Engine:
@@ -77,8 +77,8 @@ class Engine:
         self.join()
 
 
-def worker_process(in_queue, out_queue, reads, kwargs):
-    dispatcher = GAsLightDispatcher(in_queue, out_queue, reads=reads, **kwargs)
+def worker_process(in_queue, out_queue, config: AssemblerConfig):
+    dispatcher = GAsLightDispatcher(in_queue, out_queue, config=config)
     dispatcher.run()
 
 
@@ -112,7 +112,7 @@ def sniffer(
         assembler_process.join()
 
 
-def create_engine(bus: EventBus, reads: list[Sequence], **kwargs) -> Engine:
+def create_engine(bus: EventBus, config: AssemblerConfig) -> Engine:
     """Создает `ассемблер` со всеми зависимостями и выносит его во второй процесс. Автоматически подписывает `драйвер` на событие `"ENGINE_SIGNAL"`.
 
     > **Внимание!**\n
@@ -156,7 +156,7 @@ def create_engine(bus: EventBus, reads: list[Sequence], **kwargs) -> Engine:
 
     assembler_process = multiprocessing.Process(
         target=worker_process,
-        args=(in_queue, out_queue, reads, kwargs),
+        args=(in_queue, out_queue, config),
     )
 
     assembler_process.start()
