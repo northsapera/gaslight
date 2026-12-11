@@ -23,6 +23,7 @@ import asyncio
 import itertools
 import math
 import random
+import threading
 import traceback
 import warnings
 from collections.abc import Callable, Hashable, Sequence
@@ -139,6 +140,14 @@ class Transcriptor:
 
     async def do(self, command: ExtraCommand):
         return await self._execute(command, self.ext_command_map)
+
+    async def launch(self, command: AbstractCommand | ExtraCommand):
+        if isinstance(command, AbstractCommand):
+            return await self.transcript(command)
+        elif isinstance(command, ExtraCommand):
+            return await self.do(command)
+        else:
+            warnings.warn(f"Received the wrong command {command}!")
 
     # region Получение объектов сцены
 

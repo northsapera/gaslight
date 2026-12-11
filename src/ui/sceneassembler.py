@@ -75,18 +75,13 @@ def create_scene(
     )
 
     transcription = Handler(
-        func=transcriptor.transcript,
+        func=transcriptor.launch,
         default_kwargs={"command": RefreshGraphCommand(shape="circle", graph=None)},
-        context=ThreadType.DEDICATED,
-        strict_order=False,
-    )
-    doing = Handler(
-        func=transcriptor.do,
         context=ThreadType.DEDICATED,
         strict_order=False,
     )
 
     bus.subscribe(event_data="ABSTRACT_COMMAND", handlers=transcription)
-    bus.subscribe(event_data="EXTRA_COMMAND", handlers=doing)
+    bus.subscribe(event_data="EXTRA_COMMAND", handlers=transcription)
 
     return graph_view, overlap_view
