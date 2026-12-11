@@ -628,7 +628,6 @@ class Transcriptor:
         merge_name: str,
         node_cont: tuple[list[str], dict],
     ):
-        print(node_cont)
         node_group, merge_node_properties = node_cont
 
         u = node_group[0]
