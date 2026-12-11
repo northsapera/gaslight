@@ -19,7 +19,7 @@ import itertools
 from collections import defaultdict, deque
 from collections.abc import Hashable
 from dataclasses import dataclass
-from typing import TypedDict, cast
+from typing import Any, TypedDict, cast
 
 from src.core.graphsnapshot import GraphProperties, GraphSnapshot
 
@@ -57,26 +57,82 @@ def _get_int(d: dict, keys: tuple[str, ...], default: int = 0) -> int:
     return default
 
 
+def _find_cycle_edges(
+    nodes: tuple[str, ...],
+    adj: dict[str, list[str]],
+) -> list[tuple[str, str]]:
+    """Ищет первый попавшийся цикл в графе и возвращает список его ребер."""
+    state = {node: 0 for node in nodes}  # 0: unvisited, 1: visiting, 2: visited
+    path: list[str] = []
+    cycle_edges: list[tuple[str, str]] = []
+
+    def dfs(u: str) -> bool:
+        state[u] = 1
+        path.append(u)
+
+        for v in adj[u]:
+            if state[v] == 1:
+                idx = path.index(v)
+                cycle_nodes = path[idx:]
+                for i in range(len(cycle_nodes)):
+                    curr_u = cycle_nodes[i]
+                    curr_v = cycle_nodes[(i + 1) % len(cycle_nodes)]
+                    cycle_edges.append((curr_u, curr_v))
+                return True
+            if state[v] == 0 and dfs(v):
+                return True
+
+        path.pop()
+        state[u] = 2
+        return False
+
+    for node in nodes:
+        if state[node] == 0 and dfs(node):
+            return cycle_edges
+
+    return []
+
+
+def _remove_cycles_by_min_weight(
+    nodes: tuple[str, ...],
+    edges: tuple[tuple[str, str], ...],
+    edges_prop: dict[tuple[str, str], dict[str, Any]],
+) -> list[tuple[str, str]]:
+    """Находит циклы через DFS и удаляет из каждого ребро с минимальным весом."""
+    active_edges = set(edges)
+
+    while True:
+        adj: dict[str, list[str]] = defaultdict(list)
+        for u, v in active_edges:
+            adj[u].append(v)
+
+        cycle_edges = _find_cycle_edges(nodes, adj)
+        if not cycle_edges:
+            break
+
+        # Удаляем из найденного цикла ребро с наименьшим весом
+        weakest_edge = min(cycle_edges, key=lambda e: edges_prop[e]["weight"])
+        active_edges.remove(weakest_edge)
+
+    return list(active_edges)
+
+
 def layout_staircase_graph(
     graph: GraphSnapshot, gap=1
 ) -> dict[str, tuple[float, float]]:
-    """nodes: список имен нодов ['A', 'B', ...]
-
-    edges: список кортежей (предок, потомок) или (предок, потомок, вес)
-    default_weight: смещение по умолчанию, если вес не указан в ребре
-    gap: отступ между хвостом одной лесенки и началом следующей
-    """
     nodes = graph.nodes
-    edges = graph.edges
     nodes_prop = graph.properties["nodes"]
     edges_prop = graph.properties["edges"]
+
+    # Очищаем ребра от циклов перед построением графа
+    dag_edges = _remove_cycles_by_min_weight(nodes, graph.edges, edges_prop)
 
     adj = defaultdict(list)
     parents = defaultdict(list)
     in_degree = {node: 0 for node in nodes}
 
-    # 1. Собираем граф и считаем входящие ребра
-    for edge in edges:
+    # 1. Собираем ациклический граф и считаем входящие ребра
+    for edge in dag_edges:
         u, v = edge
         w = edges_prop[edge]["weight"]
 
@@ -87,8 +143,7 @@ def layout_staircase_graph(
     # Находим все точки входа (ноды без входящих ребер)
     roots = [n for n in nodes if in_degree[n] == 0]
 
-    # Для корректного расчета при наличии общих потомков у разных лесенок
-    # сначала выполним полную топологическую сортировку всего графа
+    # Топологическая сортировка всего графа
     temp_in_degree = in_degree.copy()
     topo_queue = deque(roots)
     topo_order = []
@@ -103,10 +158,9 @@ def layout_staircase_graph(
 
     # 2. Считаем координаты X лесенка за лесенкой
     coords: dict[str, tuple[float, float]] = {}
-    current_base_x = 0  # Стартовый X для текущей лесенки
+    current_base_x = 0
 
     for root in roots:
-        # Находим все ноды, достижимые из текущего root (его "лесенку")
         reachable = set()
         q = deque([root])
         while q:
@@ -116,14 +170,11 @@ def layout_staircase_graph(
                 for nxt, _ in adj[curr]:
                     q.append(nxt)
 
-        # Задаем старт для текущей точки входа
         y_counter = itertools.count()
         coords[root] = (current_base_x, next(y_counter))
         rlen = len(cast(str, nodes_prop[root]["seq"]))
         max_x_in_staircase = current_base_x + rlen
 
-        # Проходим по достижимым нодам в строгом топологическом порядке
-        # (это гарантирует, что все предки нода уже имеют координаты)
         for node in topo_order:
             if node not in reachable or node == root:
                 continue
@@ -131,20 +182,15 @@ def layout_staircase_graph(
             y = next(y_counter)
             nlen = len(cast(str, nodes_prop[node]["seq"]))
 
-            # Если нод уже был вычислен в предыдущей лесенке (общий потомок),
-            # решаем, обновлять ли его или оставить. Здесь мы проверяем всех доступных предков.
             valid_parents = [(p, w) for p, w in parents[node] if p in coords]
 
             if valid_parents:
-                # Выбираем предка с самым большим weight ребра
-                # (если веса равны, берется тот, у которого больше X)
                 best_parent, best_weight = max(
                     valid_parents, key=lambda item: (item[1], coords[item[0]][0])
                 )
                 plen = len(cast(str, nodes_prop[best_parent]["seq"]))
                 new_x = coords[best_parent][0] + plen - best_weight
 
-                # Если нод уже посещался другой лесенкой, сдвигаем его только вправо
                 if node in coords:
                     if coords[node][0] < new_x:
                         coords[node] = (new_x, y)
@@ -153,7 +199,6 @@ def layout_staircase_graph(
 
                 max_x_in_staircase = max(max_x_in_staircase, coords[node][0] + nlen)
 
-        # Следующая лесенка начнется правее самой дальней точки текущей
         current_base_x = max_x_in_staircase + gap
 
     # 3. Убираем пустые разрывы по оси X (компакция слева направо)
@@ -238,60 +283,6 @@ def calculate_init_ways_and_positions(
         ov = _get_int(props["edges"].get((u, v), {}), _OVERLAP_KEYS)
         out_edges[u].append((v, ov))
         in_edges[v].append((u, ov))
-
-    # region positions old
-
-    """# ── 2. X-координаты через двунаправленный BFS ─────────────────────
-    #   new_node кладём в 0, вправо идём по out_edges, влево — по in_edges.
-    x: dict[str, float] = {new_node: 0.0}
-
-    queue: deque[str] = deque([new_node])
-    while queue:
-        u = queue.popleft()
-        ux, ulen = x[u], read_lengths[u]
-        for v, ov in out_edges[u]:
-            if v in x:
-                continue
-            vlen = read_lengths[v]
-            x[v] = ux + ulen - ov if 0 < ov < min(ulen, vlen) else ux + ulen
-            queue.append(v)
-
-    queue = deque([new_node])
-    while queue:
-        v = queue.popleft()
-        vx, vlen = x[v], read_lengths[v]
-        for u, ov in in_edges[v]:
-            if u in x:
-                continue
-            ulen = read_lengths[u]
-            x[u] = vx - ulen + ov if 0 < ov < min(ulen, vlen) else vx - ulen
-            queue.append(u)
-
-    # Несвязанные — за правой границей, чтобы не наложиться на корень.
-    right = max((x[n] + read_lengths[n] for n in x), default=0.0)
-    for n in nodes:
-        if n not in x:
-            x[n] = right
-            right += read_lengths[n]
-
-    # ── 3. Раскладка по лентам (greedy interval scheduling) ───────────
-    #   Сортируем по x: результат не зависит от порядка узлов в графе.
-    lanes: list[list[tuple[float, float]]] = []
-
-    def lane_index(x0: float, x1: float) -> int:
-        for i, busy in enumerate(lanes):
-            if all(x1 <= s or x0 >= e for s, e in busy):
-                busy.append((x0, x1))
-                return i
-        lanes.append([(x0, x1)])
-        return len(lanes) - 1
-
-    positions: dict[str, tuple[float, float]] = {}
-    for n in sorted(nodes, key=lambda k: x[k]):
-        x0 = x[n]
-        positions[n] = (x0, float(lane_index(x0, x0 + read_lengths[n])))"""
-
-    # endregion positions old
 
     positions = layout_staircase_graph(graph=graph)
 
