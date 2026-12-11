@@ -128,8 +128,8 @@ class GraphSnapshot:
 
         Args:
             graph (nx.DiGraph | nx.Graph): Граф для создания снимка.
-            extra (GraphProperties | None, optional): Дополнительные аттрибуты. Будут добавлены в свойства.\
-            При пересечении перезаписывают. Аттрибуты для объектов, которых нет в графе, игнорируются. Defaults to None.
+            extra (GraphProperties | None, optional): Дополнительные атрибуты. Будут добавлены в свойства.\
+            При пересечении перезаписывают. Атрибуты для объектов, которых нет в графе, игнорируются. Defaults to None.
 
         Returns:
             GraphSnapshot: Неизменяемый снимок графа.

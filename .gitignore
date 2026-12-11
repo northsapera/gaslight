@@ -223,8 +223,7 @@ $RECYCLE.BIN/
 data/*
 !data/.gitkeep
 
-output/*
-!output/.gitkeep
+output
 
 config/*
 !config/.gitkeep
@@ -235,3 +234,5 @@ local/
 src.svg
 
 examples/
+
+/docs/

@@ -16,4 +16,6 @@ from typing import Literal
 
 __all__ = ["AssemblerResponseTypes"]
 
-AssemblerResponseTypes = Literal["init", "trim", "merge", "final", "actualize"]
+AssemblerResponseTypes = Literal[
+    "new_node", "init", "trim", "merge", "final", "actualize"
+]

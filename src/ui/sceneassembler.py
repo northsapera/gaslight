@@ -16,7 +16,8 @@ from smarteventbus import EventBus, Handler, ThreadType
 
 from src.core.abstract_commands import RefreshGraphCommand
 from src.ui._transcriptor import Transcriptor
-from src.ui.core.customqgraphics import VisualizationContainer
+from src.ui.core.customqgraphics import RemoteView, SceneRect, VisualizationContainer
+from src.ui.overlap_animation import *
 from src.ui.visualizer import *
 
 __all__ = ["create_scene"]
@@ -24,11 +25,11 @@ __all__ = ["create_scene"]
 
 def create_scene(
     bus: EventBus,
-    x: int,
-    y: int,
-    width: int,
-    height: int,
-) -> GraphView:
+    graphrect: SceneRect,
+    overlaprect: SceneRect,
+    cell_size: float,
+    row_height: float,
+) -> tuple[RemoteView, ...]:
     """Создает `сцену` со всеми зависимостями. Автоматически подписывает `транскриптор` на событие `"ABSTRACT_COMMAND"`.
 
     > **Внимание!**\n
@@ -46,10 +47,32 @@ def create_scene(
 
     Returns:
         GraphView: Кастомный экземпляр QGraphicsView.
-    """
-    container = VisualizationContainer()
-    view = GraphView(x=x, y=y, width=width, height=height, container=container)
-    transcriptor = Transcriptor(scene_cache=view.scene_cache, container=container)
+    """  # TODO: исправить докстринги
+    graph_container = VisualizationContainer()
+    graph_view = GraphView(
+        x=graphrect.x,
+        y=graphrect.y,
+        width=graphrect.width,
+        height=graphrect.height,
+        container=graph_container,
+    )
+    overlap_container = VisualizationContainer()
+    overlap_view = OverlapView(
+        x=overlaprect.x,
+        y=overlaprect.y,
+        width=overlaprect.width,
+        height=overlaprect.height,
+        cell_size=cell_size,
+        row_height=row_height,
+        container=overlap_container,
+    )
+
+    transcriptor = Transcriptor(
+        graph_scene_cache=graph_view.scene_cache,
+        graph_container=graph_container,
+        overlap_container=overlap_container,
+        overlap_scene_cache=overlap_view.scene_cache,
+    )
 
     transcription = Handler(
         func=transcriptor.transcript,
@@ -57,7 +80,13 @@ def create_scene(
         context=ThreadType.DEDICATED,
         strict_order=False,
     )
+    doing = Handler(
+        func=transcriptor.do,
+        context=ThreadType.DEDICATED,
+        strict_order=False,
+    )
 
     bus.subscribe(event_data="ABSTRACT_COMMAND", handlers=transcription)
+    bus.subscribe(event_data="EXTRA_COMMAND", handlers=doing)
 
-    return view
+    return graph_view, overlap_view

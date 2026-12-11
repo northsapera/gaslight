@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, fields
 from typing import Literal, TypedDict
 
 from src.core.config import GraphShape
+from src.ui.core.customqgraphics import ObjectVisual
 from src.utils.hexchanger import argb, modify_hex_color
 
 # region Базовые конфигурации
@@ -32,25 +33,6 @@ StatusTypes = Literal["node", "edge", "read", "contig", "standartedge", "microlo
 
 
 # region Настройки отрисовки объектов
-
-
-@dataclass(frozen=True)
-class ObjectVisual(ABC):
-    """Базовый класс для настроек отрисовки объектов."""
-
-    def to_dict(self) -> dict:
-        """Превращает датакласс в словарь, игнорируя поля, начинающиеся с '_'."""
-
-        return {k: v for k, v in asdict(self).items() if not k.startswith("_")}
-
-    @classmethod
-    @abstractmethod
-    def create_visual(
-        cls,
-        *args,
-        **kwargs,
-    ) -> ObjectVisual:
-        return cls(*args, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -186,7 +168,7 @@ class MicroloadingVisual(ObjectVisual):  # Используется через �
         return cls(*args, **kwargs)
 
 
-visual_map: dict[str, type[ObjectVisual]] = {
+graph_visual_map: dict[str, type[ObjectVisual]] = {
     "node": NodeVisual,
     "read": ReadNodeVisual,
     "contig": MergedNodeVisual,

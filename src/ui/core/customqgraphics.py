@@ -13,8 +13,10 @@
 #    limitations under the License.
 
 """
-База для создания сцены.
+База для создания графики.
 """
+
+from __future__ import annotations
 
 import asyncio
 import itertools
@@ -22,7 +24,7 @@ import threading
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 from types import MappingProxyType
 from typing import Any, Literal, cast
 
@@ -39,6 +41,7 @@ __all__ = [
     "RemoteScene",
     "RemoteView",
     "SceneCache",
+    "SceneRect",
     "VisualizationContainer",
 ]
 
@@ -59,6 +62,25 @@ class Draft(ABC):
     @abstractmethod
     def create(self) -> QGraphicsItem:
         pass
+
+
+@dataclass(frozen=True)
+class ObjectVisual(ABC):
+    """Базовый класс для настроек отрисовки объектов."""
+
+    def to_dict(self) -> dict:
+        """Превращает датакласс в словарь, игнорируя поля, начинающиеся с '_'."""
+
+        return {k: v for k, v in asdict(self).items() if not k.startswith("_")}
+
+    @classmethod
+    @abstractmethod
+    def create_visual(
+        cls,
+        *args,
+        **kwargs,
+    ) -> ObjectVisual:
+        return cls(*args, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -391,3 +413,11 @@ class RemoteView(QGraphicsView):
                 item.target_map[k](**{k: v})
         else:
             warnings.warn(f"Item {item} doesn't have 'target_map' attr!")
+
+
+@dataclass
+class SceneRect:
+    x: int
+    y: int
+    width: int
+    height: int

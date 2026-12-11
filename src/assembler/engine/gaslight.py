@@ -26,7 +26,18 @@ from src.core.config import Sequence
 from src.core.graphsnapshot import GraphSnapshot
 from src.core.threadsafeconter import ThreadSafeCounter
 
-__all__ = ["AssemblerResponse", "GenomeAssemblyEngine"]
+__all__ = ["AssemblerConfig", "AssemblerResponse", "GenomeAssemblyEngine"]
+
+
+@dataclass
+class AssemblerConfig:
+    reads: list[Sequence]
+    min_overlap: int = 10
+    chunk_k: int = 3
+    min_chunks: int = 1
+    clean: bool = True
+    max_tip_length: int = 100
+    in_out_degrees: int = 1
 
 
 @dataclass
@@ -49,33 +60,28 @@ class GenomeAssemblyEngine:
     Работает пошагово. Возвращает свое состояние через итератор в виде `AssemblerResponse`.
     """
 
-    def __init__(
-        self,
-        reads: list[Sequence],
-        min_overlap: int = 10,
-        chunk_k: int = 3,
-        min_chunks: int = 1,
-        clean: bool = True,
-        max_tip_length: int = 100,
-        in_out_degrees: int = 1,
-    ):
-        self.reads = reads
+    def __init__(self, config: AssemblerConfig):
+        self.config = config
+
+        self.reads = self.config.reads
         self.reads_amount = len(self.reads)
 
-        self.chunk_k = chunk_k
-        self.reads_chunklib = {read.name: self._get_chunklib(read) for read in reads}
+        self.chunk_k = self.config.chunk_k
+        self.reads_chunklib = {
+            read.name: self._get_chunklib(read) for read in self.reads
+        }
 
-        self.min_overlap = min_overlap
-        self.min_chunks = min_chunks
+        self.min_overlap = self.config.min_overlap
+        self.min_chunks = self.config.min_chunks
 
-        self.max_tip_length = max_tip_length
-        self.in_out_degrees = in_out_degrees
+        self.max_tip_length = self.config.max_tip_length
+        self.in_out_degrees = self.config.in_out_degrees
 
         self.graph = nx.DiGraph()
 
         self.step_count = ThreadSafeCounter()
 
-        self.clean = clean
+        self.clean = self.config.clean
 
         self.session = self.run_assembly()
 
@@ -406,11 +412,14 @@ class GenomeAssemblyEngine:
             # 3. Возвращаем текущее состояние графа на этом шаге
             yield AssemblerResponse(
                 step=self.step_count(),
-                action="init",
+                action="new_node",
                 graph=GraphSnapshot.from_nx(self.graph),
                 active_contig=self._get_active_contings(),
                 next_step_is_another_block=next_step_is_another_block,
-                extra={"left": self.reads_amount - added_reads},
+                extra={
+                    "left": self.reads_amount - added_reads,
+                    "new_node": read_i.name,
+                },
             )
 
     def trim_graph_generator(self) -> Generator[AssemblerResponse]:
@@ -461,6 +470,8 @@ class GenomeAssemblyEngine:
                 next_step_is_another_block=next_step_is_another_block,
                 extra={"trim_type": "bubbles"},
             )
+
+    # region main
 
     def run_assembly(self) -> Generator[AssemblerResponse]:
         """
@@ -588,3 +599,5 @@ class GenomeAssemblyEngine:
             GraphSnapshot.from_nx(self.graph),
             self._get_active_contings(),
         )
+
+    # endregion main
